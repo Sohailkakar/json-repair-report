@@ -1,0 +1,49 @@
+{
+  "name": "json-repair-report",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Repairs nearly valid JSON (trailing commas, comments, single quotes, Python literals, cut endings) and lists every change with line, column, and a guess flag.",
+  "keywords": [
+    "json",
+    "repair",
+    "fix",
+    "llm",
+    "parser",
+    "trailing-comma",
+    "comments"
+  ],
+  "license": "MIT",
+  "author": "Muhammad Sohail",
+  "homepage": "https://devlar.dev/tools/json-repair/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sohailkakar/json-repair-report.git"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke.cjs",
+    "bench": "node scripts/bench.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.1"
+  }
+}
