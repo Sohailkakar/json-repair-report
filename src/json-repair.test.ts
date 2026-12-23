@@ -358,3 +358,82 @@ describe('repairJson: a leading byte order mark (BOM)', () => {
     }
   });
 });
+
+describe('repairJson: a Windows path whose last backslash escapes the closing quote', () => {
+  const raw = String.raw;
+  const path = (fixed: string) =>
+    `This text looks like a Windows path, but \\" at its end makes the quote part of the text, so the text never closes. Write \\\\ before the closing quote and wherever the path has a backslash: ${fixed}`;
+
+  // [name, input, offset of the last backslash of the path, the path to write]
+  const stopped: [string, string, number, string][] = [
+    ['at the end of the file', raw`{"p":"C:\temp\"}`, 13, raw`C:\\temp\\`],
+    ['only the last backslash is wrong', raw`{"p":"C:\\temp\"}`, 14, raw`C:\\temp\\`],
+    ['the root of a drive', raw`{"p":"C:\"}`, 8, raw`C:\\`],
+    ['on lines of its own', '{\n  "p": "C:\\\\temp\\"\n}\n', 18, raw`C:\\temp\\`],
+    ['more keys after it', raw`{"p":"C:\temp\","q":1}`, 13, raw`C:\\temp\\`],
+    ['more keys after it, on lines of their own', '{\n  "p": "C:\\\\temp\\",\n  "q": "x"\n}', 18, raw`C:\\temp\\`],
+    ['an empty key after it', raw`{"p":"C:\temp\","":1}`, 13, raw`C:\\temp\\`],
+    ['two paths', raw`{"p":"C:\temp\","q":"D:\new\"}`, 13, raw`C:\\temp\\`],
+    ['an inner object', raw`{"a":{"p":"C:\temp\"},"b":2}`, 18, raw`C:\\temp\\`],
+    ['last in a list', raw`["C:\temp\"]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a number', raw`["C:\temp\",1]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a text', raw`["C:\temp\","b"]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a text that reads as a literal', raw`["C:\temp\", "true"]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a text that reads as a number', raw`["C:\temp\", "1"]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a text that reads as a comment', raw`["C:\temp\", "#fff"]`, 9, raw`C:\\temp\\`],
+    ['in a list, before a text that starts with a bracket', raw`["C:\temp\", "[1]"]`, 9, raw`C:\\temp\\`],
+    ['the file is cut right after the next quote', raw`{"p":"C:\temp\","`, 13, raw`C:\\temp\\`],
+    ['the file is cut right after the path', raw`{"p":"C:\temp\"`, 13, raw`C:\\temp\\`],
+    ['a key', raw`{"C:\temp\":1}`, 9, raw`C:\\temp\\`],
+    ['the whole input', raw`"C:\temp\"`, 8, raw`C:\\temp\\`],
+    ['spaces and slashes', raw`{"p":"C:/Program Files\new app\"}`, 30, raw`C:/Program Files\\new app\\`],
+    ['a network path', raw`{"p":"\\\\server\\share\"}`, 23, raw`\\\\server\\share\\`],
+    ['single quotes', raw`{'p':'C:\\temp\'}`, 14, raw`C:\\temp\\`],
+    ['a comment and a trailing comma before it', raw`{"a":[1,], /* x */ "p":"C:\\temp\"}`, 32, raw`C:\\temp\\`],
+  ];
+  for (const [name, input, offset, fixed] of stopped) {
+    it(`${name}: ${input.replace(/\n/g, '⏎')}`, () => {
+      expect(input[offset]).toBe('\\');
+      const quote = name === 'single quotes' ? "'" : '"';
+      const r = repairJson(input);
+      expect(r).toMatchObject({ ok: false, error: { code: 'path-backslash', message: path(fixed).replace('\\"', `\\${quote}`), offset } });
+      // The path in the message is valid JSON in double quotes.
+      expect(validateJson(`"${fixed}"`).ok).toBe(true);
+    });
+  }
+
+  it('line and column point at that backslash', () => {
+    expect(repairJson('{\n  "a": "😀", "p": "C:\\\\temp\\"\n}')).toMatchObject({ ok: false, error: { line: 2, column: 27 } });
+  });
+
+  it('a long path is cut in the message', () => {
+    const r = repairJson(`{"p":"C:\\\\${'a'.repeat(200)}\\"}`);
+    expect(!r.ok && r.error.message.endsWith(`${raw`C:\\`}${'a'.repeat(36)}…`)).toBe(true);
+  });
+
+  const asBefore: [string, string, string, number][] = [
+    ['a correct path in a cut file', raw`{"p":"C:\\temp\\"`, raw`{"p":"C:\\temp\\"}`, 1],
+    ['a correct path and a trailing comma', raw`{"p":"C:\\temp\\",}`, raw`{"p":"C:\\temp\\"}`, 0],
+    ['a correct path in single quotes', raw`{'p':'C:\\temp\\'}`, raw`{"p":"C:\\temp\\"}`, 0],
+    ['a path cut before its end', raw`{"p":"C:\\temp\\fi`, raw`{"p":"C:\\temp\\fi"}`, 2],
+    ['a cut text', '{"note":"it was the', '{"note":"it was the"}', 2],
+    ['a cut text that ends in an escaped quote', raw`{"note":"she said \"yes\"`, raw`{"note":"she said \"yes\""}`, 2],
+    ['a cut text with an escaped quote before a comma', raw`{"note":"\"yes\", she sa`, raw`{"note":"\"yes\", she sa"}`, 2],
+    ['a cut text with a path in quotes', raw`{"run":"open \"C:\\temp\"`, raw`{"run":"open \"C:\\temp\""}`, 2],
+    ['a cut text that starts with a path in quotes', raw`{"run":"\"C:\\temp\"`, raw`{"run":"\"C:\\temp\""}`, 2],
+    ['a cut text that starts with a path, then more words', raw`{"note":"C:\\temp\" is the fol`, raw`{"note":"C:\\temp\" is the fol"}`, 2],
+    ['a label with one letter', raw`{"note":"Q: \"why\"`, raw`{"note":"Q: \"why\""}`, 2],
+    ['a closed text with a path and a quote inside, broken elsewhere', raw`{"note":"C:\\temp\", see below","a":1,}`, raw`{"note":"C:\\temp\", see below","a":1}`, 0],
+    ['the same in a file cut later', raw`{"note":"C:\\temp\", see below","a":[1,2`, raw`{"note":"C:\\temp\", see below","a":[1,2]}`, 1],
+    ['the same, cut right after it', raw`{"note":"C:\\temp\", see below"`, raw`{"note":"C:\\temp\", see below"}`, 1],
+    ['the same before a comment', raw`{"note":"C:\\temp\", see below" // done${'\n'}}`, raw`{"note":"C:\\temp\", see below" ${'\n'}}`, 0],
+  ];
+  for (const [name, input, output, guesses] of asBefore) {
+    it(`repaired as before: ${name}`, () => expect(repairJson(input)).toMatchObject({ ok: true, output, guesses }));
+  }
+
+  it('valid JSON with such a text comes back unchanged', () => {
+    const input = raw`{"p":"C:\\temp\", then","q":"C:\temp\"}"}`;
+    expect(repairJson(input)).toEqual({ ok: true, output: input, repairs: [], guesses: 0 });
+  });
+});

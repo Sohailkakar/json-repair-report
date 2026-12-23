@@ -139,6 +139,7 @@ These inputs give an error, by design:
 - Values JSON does not have: `NaN`, `Infinity`, `undefined`, `ObjectId("...")`, regular expressions, and string concatenation such as `"a" + "b"`.
 - Numbers JSON does not allow, such as `007`, and numbers or literals that are cut off (`3.`, `tr`). Digits and words are never completed.
 - Input that is cut inside a property name, or after a property name with no value.
+- A Windows path whose last backslash escapes the closing quote, such as `{"p": "C:\\temp\"}`. Closing the text further on would put the rest of the JSON into it, so the error (`path-backslash`) shows the path to write instead.
 - A quote that may end a string early, such as `"hello, "b": 2`. Guessing where a string ends could silently change your data.
 
 Other limits:

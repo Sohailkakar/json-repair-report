@@ -12,6 +12,8 @@
  * - A repair that adds data the input did not have (closing a cut string or brackets) is
  *   marked as a guess. Anything that would need an invented value is an error, never a
  *   partial result.
+ * - A Windows path whose last backslash escapes the closing quote ("C:\temp\") is an error: closing the
+ *   text further on would put the rest of the JSON into it.
  * - One pass over the input; output is collected in chunks and joined once, so time grows
  *   linearly with size (jsonrepair 3.15.0 rebuilds its output per comma repair, which is
  *   quadratic: 1.2 MB with a missing comma per line took 12.9 s in Node).
@@ -64,6 +66,7 @@ export type JsonRepairErrorCode =
   | 'unquoted-text'
   | 'invalid-number'
   | 'invalid-escape'
+  | 'path-backslash'
   | 'control-character'
   | 'unclosed-comment'
   | 'missing-colon'
@@ -137,6 +140,20 @@ const quoteFor = (c: string): QuoteStyle | null =>
 function excerpt(text: string): string {
   const flat = text.replace(/\s+/g, ' ');
   return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
+}
+
+/**
+ * The whole content of a string so far, when it is one Windows path: a drive (C:\ or C:/) or a network
+ * path (\\\\server\\), then no quote, colon, line break, or other character a path cannot have.
+ */
+const WINDOWS_PATH = /^(?:[A-Za-z]:(?=[\\/]|$)|\\{4}[^\\/"<>|?*:\r\n]+(?=\\))(?:\\[^"]|[^\\"<>|?*:\r\n])*$/;
+
+/** The longest path Windows knows; a longer text is not tested. */
+const MAX_PATH = 32_767;
+
+/** A path from the input with every single backslash written twice, and the last one too. */
+function doubledBackslashes(path: string): string {
+  return `${path.replace(/\\(.)/g, (pair, next: string) => (next === '\\' || next === '/' ? pair : `\\\\${next}`))}\\\\`;
 }
 
 const BOM = '﻿';
@@ -507,10 +524,13 @@ class Repairer {
     let tabs = 0;
     let firstControl = -1;
     let escapedQuotes = 0;
+    /** The backslash of the first escaped quote, when the text before it is a Windows path; -1 when it is not. */
+    let pathEnd: number | null = null;
     let p = open + 1;
 
     for (;;) {
       if (p >= this.end) {
+        this.pathBackslashCheck(open, pathEnd, -1, isKey);
         this.i = p;
         this.noteStringRepairs(style, open, escapedQuotes, firstControl, lineBreaks, tabs);
         if (isKey) return true;
@@ -520,6 +540,7 @@ class Repairer {
       }
       const c = s[p]!;
       if (this.closes(style, c)) {
+        this.pathBackslashCheck(open, pathEnd, p + 1, isKey);
         if (style !== 'double') this.replace(p, p + 1, '"');
         this.i = p + 1;
         if ((style === 'single' || style === 'curlySingle') && isWordChar(s[this.i])) {
@@ -539,6 +560,7 @@ class Repairer {
         if (p + 1 >= this.end) {
           throw new RepairFailure('cut-escape', 'The JSON ends in the middle of an escape sequence (\\).', p);
         }
+        if (pathEnd === null && next === s[open]) pathEnd = p - open <= MAX_PATH && WINDOWS_PATH.test(s.slice(open + 1, p)) ? p : -1;
         if (next === 'u') {
           for (let k = 2; k < 6; k++) {
             if (p + k >= this.end) throw new RepairFailure('cut-escape', 'The JSON ends in the middle of a \\u escape.', p);
@@ -581,6 +603,42 @@ class Repairer {
       }
       p++;
     }
+  }
+
+  /**
+   * "C:\temp\" ends in an escaped quote, so the string runs on into the JSON after it. That is the
+   * reason only when all of this holds: the text up to the escaped quote is a path, what follows that
+   * quote is what follows a closing quote, and the string then ends in the wrong place: at the end of
+   * the input, or before something that cannot follow it. Otherwise the quote is part of the text.
+   * `after` is the offset behind the closing quote, or -1 when the input ends inside the string.
+   */
+  private pathBackslashCheck(open: number, pathEnd: number | null, after: number, isKey: boolean): void {
+    if (pathEnd === null || pathEnd === -1) return;
+    const s = this.src;
+    const skipSpace = (p: number): number => {
+      while (p < this.end && isJsonWhitespace(s[p]!)) p++;
+      return p;
+    };
+    const follows = isKey ? ':' : ',]}';
+    const behindQuote = skipSpace(pathEnd + 2);
+    if (behindQuote < this.end && !follows.includes(s[behindQuote]!)) return;
+    if (after !== -1) {
+      const next = skipSpace(after);
+      if (next >= this.end) {
+        // Cut (or complete, when the text is the whole input): wrong only when nothing but JSON signs were swallowed.
+        if (/[^\s,:[\]{}]/.test(s.slice(pathEnd + 2, after - 1))) return;
+      } else if (follows.includes(s[next]!)) {
+        return;
+      } else if (s[next] === '#' || s[next] === '/') {
+        // A comment, unless a quote on its line shows that it is the start of the next text ("#fff").
+        if (!s.slice(next, this.lineCommentEnd(next)).includes(s[open]!)) return;
+      }
+    }
+    throw new RepairFailure(
+      'path-backslash',
+      `This text looks like a Windows path, but \\${s[open]} at its end makes the quote part of the text, so the text never closes. Write \\\\ before the closing quote and wherever the path has a backslash: ${excerpt(doubledBackslashes(s.slice(open + 1, pathEnd)))}`,
+      pathEnd,
+    );
   }
 
   /**

@@ -12,6 +12,8 @@
  * - A repair that adds data the input did not have (closing a cut string or brackets) is
  *   marked as a guess. Anything that would need an invented value is an error, never a
  *   partial result.
+ * - A Windows path whose last backslash escapes the closing quote ("C:\temp\") is an error: closing the
+ *   text further on would put the rest of the JSON into it.
  * - One pass over the input; output is collected in chunks and joined once, so time grows
  *   linearly with size (jsonrepair 3.15.0 rebuilds its output per comma repair, which is
  *   quadratic: 1.2 MB with a missing comma per line took 12.9 s in Node).
@@ -34,7 +36,7 @@ export interface JsonRepair {
     /** True when the repair adds data the input did not contain (a cut end). */
     readonly guess: boolean;
 }
-export type JsonRepairErrorCode = 'empty' | 'cut-key' | 'cut-value' | 'cut-literal' | 'cut-number' | 'cut-escape' | 'apostrophe' | 'inner-quote' | 'unquoted-text' | 'invalid-number' | 'invalid-escape' | 'control-character' | 'unclosed-comment' | 'missing-colon' | 'missing-value' | 'invalid-key' | 'mismatched-bracket' | 'unexpected-character' | 'text-after-json' | 'not-repaired';
+export type JsonRepairErrorCode = 'empty' | 'cut-key' | 'cut-value' | 'cut-literal' | 'cut-number' | 'cut-escape' | 'apostrophe' | 'inner-quote' | 'unquoted-text' | 'invalid-number' | 'invalid-escape' | 'path-backslash' | 'control-character' | 'unclosed-comment' | 'missing-colon' | 'missing-value' | 'invalid-key' | 'mismatched-bracket' | 'unexpected-character' | 'text-after-json' | 'not-repaired';
 export interface JsonRepairError {
     readonly code: JsonRepairErrorCode;
     readonly message: string;
